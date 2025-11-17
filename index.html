@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Donor Matcher</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
+
+    <style>
+        /* Custom styles for better aesthetics and readability */
+        :root {
+            --primary: #4f46e5; /* Indigo-600 */
+            --secondary: #10b981; /* Emerald-500 */
+            --danger: #ef4444; /* Red-500 */
+            --bg-light: #f9fafb;
+            --bg-dark: #1f2937;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-light);
+            min-height: 100vh;
+        }
+
+        /* Card and container styling */
+        .card {
+            background-color: white;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            padding: 1.5rem;
+        }
+
+        /* Utility for small images */
+        .small-img {
+            width: 60px;
+            height: 60px;
+            object-fit: cover;
+            border-radius: 0.5rem;
+        }
+
+        /* Fixed chat input area */
+        .chat-input-area {
+            position: sticky;
+            bottom: 0;
+            background-color: white;
+            padding: 1rem 0;
+            border-top: 1px solid #e5e7eb;
+        }
+
+        /* Utility for hiding/showing elements smoothly */
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body class="min-h-screen">
+    <div class="max-w-3xl mx-auto p-4">
+
+        <header id="header-container" class="flex justify-between items-center py-4 mb-6 border-b border-gray-200">
+            <h1 class="text-3xl font-bold text-gray-800">Smart Match</h1>
+            <nav id="main-nav" class="space-x-4">
+                <button id="nav-matches" class="text-indigo-600 hover:text-indigo-800 font-medium">Matches</button>
+                <button id="nav-post" class="text-gray-600 hover:text-indigo-800 font-medium">Post</button>
+                <button id="nav-profile" class="text-gray-600 hover:text-indigo-800 font-medium">Profile</button>
+                <button id="signOutButton" class="bg-red-500 text-white px-3 py-1 rounded-lg hover:bg-red-600">Sign Out</button>
+            </nav>
+        </header>
+
+        <div id="loader" class="fixed inset-0 bg-gray-900 bg-opacity-50 flex justify-center items-center z-50 hidden">
+            <div class="w-10 h-10 border-4 border-t-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+        </div>
+
+        <main id="auth-view" class="flex flex-col items-center justify-center min-h-[70vh] hidden">
+            <div class="card w-full max-w-sm">
+                <h2 id="auth-title" class="text-2xl font-semibold mb-4 text-center">Sign In</h2>
+                <input id="auth-email" type="email" placeholder="Email" class="w-full p-3 mb-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                <input id="auth-password" type="password" placeholder="Password" class="w-full p-3 mb-4 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                <button id="authButton" class="w-full bg-indigo-600 text-white p-3 rounded-lg font-semibold hover:bg-indigo-700 transition">Sign In</button>
+                <p id="auth-error" class="text-red-500 text-sm mt-2 hidden"></p>
+                <div class="mt-4 text-center">
+                    <button id="toggleAuth" class="text-sm text-indigo-600 hover:text-indigo-800">Need an account? Sign Up</button>
+                </div>
+                <div class="mt-4 pt-4 border-t border-gray-200 text-center">
+                    <button id="signInAnon" class="text-sm text-gray-500 hover:text-gray-700">Continue Anonymously</button>
+                </div>
+            </div>
+        </main>
+
+        <main id="app-views" class="hidden">
+
+            <div id="matches-view" class="space-y-6">
+                <h2 class="text-2xl font-semibold text-gray-700">Recent Requests & Offers</h2>
+                <div id="post-list" class="space-y-4">
+                    <p class="text-center text-gray-500" id="no-posts-message">Loading posts...</p>
+                </div>
+            </div>
+
+            <div id="post-view" class="hidden">
+                <div class="card">
+                    <h2 class="text-2xl font-semibold mb-6">Create New Post</h2>
+                    <form id="post-form" class="space-y-4">
+                        <div>
+                            <label for="post-type" class="block text-sm font-medium text-gray-700">Type</label>
+                            <select id="post-type-select" class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                                <option value="Request">Blood Request</option>
+                                <option value="Offer">Blood Donation Offer</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="post-title" class="block text-sm font-medium text-gray-700">Title (e.g., A+ urgently needed)</label>
+                            <input id="post-title" type="text" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                        </div>
+                        <div>
+                            <label for="post-details" class="block text-sm font-medium text-gray-700">Details</label>
+                            <textarea id="post-details" rows="4" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg"></textarea>
+                        </div>
+                        <div id="form-image-group">
+                            <label for="post-image-input" class="block text-sm font-medium text-gray-700">Image (e.g., Medical Report)</label>
+                            <input id="post-image-input" type="file" accept="image/*" class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                        </div>
+                        <button type="submit" class="w-full bg-secondary text-white p-3 rounded-lg font-semibold hover:bg-emerald-600 transition">Submit Post</button>
+                    </form>
+                </div>
+            </div>
+
+            <div id="chat-view" class="hidden">
+                <button id="close-chat-button" class="text-indigo-600 mb-4 hover:text-indigo-800 flex items-center">
+                    <svg class="w-5 h-5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                    Back to Matches
+                </button>
+                <div class="card h-[60vh] flex flex-col">
+                    <h3 id="chat-header" class="text-xl font-semibold mb-4 border-b pb-2">Chat with User</h3>
+                    <div id="chat-messages" class="flex-grow overflow-y-auto space-y-3 p-2 mb-4">
+                        </div>
+                    <div class="chat-input-area mt-auto">
+                        <div class="flex space-x-2">
+                            <input id="chat-input" type="text" placeholder="Type a message..." class="flex-grow p-3 border border-gray-300 rounded-l-lg focus:ring-indigo-500 focus:border-indigo-500">
+                            <button id="send-chat-button" class="bg-indigo-600 text-white p-3 rounded-r-lg hover:bg-indigo-700 transition">Send</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="profile-view" class="hidden">
+                <div class="card">
+                    <h2 class="text-2xl font-semibold mb-6">User Profile</h2>
+                    <form id="profile-form" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">User ID</label>
+                            <p id="profile-uid" class="mt-1 p-3 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600"></p>
+                        </div>
+                        <div>
+                            <label for="profile-name-input" class="block text-sm font-medium text-gray-700">Name</label>
+                            <input id="profile-name-input" type="text" disabled class="profile-input-field mt-1 w-full p-3 border border-gray-300 rounded-lg disabled:bg-gray-100">
+                        </div>
+                        <div>
+                            <label for="profile-blood-type-input" class="block text-sm font-medium text-gray-700">Blood Type</label>
+                            <select id="profile-blood-type-input" disabled class="profile-input-field mt-1 w-full p-3 border border-gray-300 rounded-lg disabled:bg-gray-100">
+                                <option value="">Select Blood Type</option>
+                                <option value="A+">A+</option>
+                                <option value="A-">A-</option>
+                                <option value="B+">B+</option>
+                                <option value="B-">B-</option>
+                                <option value="AB+">AB+</option>
+                                <option value="AB-">AB-</option>
+                                <option value="O+">O+</option>
+                                <option value="O-">O-</option>
+                            </select>
+                        </div>
+
+                        <div id="profile-actions-view" class="space-x-4 pt-4">
+                            <button type="button" id="editProfileButton" class="bg-indigo-600 text-white p-3 rounded-lg font-semibold hover:bg-indigo-700 transition">Edit Profile</button>
+                            <button type="button" id="saveProfileButton" class="bg-secondary text-white p-3 rounded-lg font-semibold hover:bg-emerald-600 transition hidden">Save Changes</button>
+                            <button type="button" id="cancelEditButton" class="bg-gray-400 text-white p-3 rounded-lg font-semibold hover:bg-gray-500 transition hidden">Cancel</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <script>
+        // --- Global Variables and DOM Elements ---
+
+        // Helper function for DOM selection
+        const $ = (id) => document.getElementById(id);
+
+        const D = {
+            // General
+            loader: $('loader'),
+            appViews: $('app-views'),
+
+            // Auth Elements
+            authView: $('auth-view'),
+            authTitle: $('auth-title'),
+            authEmail: $('auth-email'),
+            authPassword: $('auth-password'),
+            authButton: $('authButton'),
+            toggleAuth: $('toggleAuth'),
+            signInAnon: $('signInAnon'),
+            authError: $('auth-error'),
+
+            // Nav Elements
+            headerContainer: $('header-container'),
+            signOutButton: $('signOutButton'),
+            navMatches: $('nav-matches'),
+            navPost: $('nav-post'),
+            navProfile: $('nav-profile'),
+
+            // Views
+            matchesView: $('matches-view'),
+            postView: $('post-view'),
+            chatView: $('chat-view'),
+            profileView: $('profile-view'),
+
+            // Post Form
+            postForm: $('post-form'),
+            postTypeSelect: $('post-type-select'),
+            formImageGroup: $('form-image-group'),
+            postImageInput: $('post-image-input'),
+            postList: $('post-list'),
+            noPostsMessage: $('no-posts-message'),
+
+            // Chat
+            chatHeader: $('chat-header'),
+            chatMessages: $('chat-messages'),
+            chatInput: $('chat-input'),
+            sendChatButton: $('send-chat-button'),
+            closeChatButton: $('close-chat-button'),
+
+            // Profile
+            profileUID: $('profile-uid'),
+            profileNameInput: $('profile-name-input'),
+            profileBloodTypeInput: $('profile-blood-type-input'),
+            editProfileButton: $('editProfileButton'),
+            saveProfileButton: $('saveProfileButton'),
+            cancelEditButton: $('cancelEditButton'),
+        };
+
+        let config, auth, db, storage;
+        let currentUser = null;
+        let isLogin = true;
+        let currentView = 'matches';
+        let currentChatId = null;
+        let chatUnsubscribe = null;
+        let postsUnsubscribe = null;
+
+        // --- Utility Functions ---
+
+        const showLoader = () => D.loader.classList.remove('hidden');
+        const hideLoader = () => D.loader.classList.add('hidden');
+
+        /**
+         * Switches the active view.
+         * @param {string} viewName - 'matches', 'post', 'profile', or 'chat'.
+         */
+        const renderView = (viewName) => {
+            currentView = viewName;
+            const views = [D.matchesView, D.postView, D.profileView, D.chatView];
+            const navButtons = [D.navMatches, D.navPost, D.navProfile];
+
+            // Hide all views
+            views.forEach(v => v.classList.add('hidden'));
+
+            // Deactivate all nav buttons
+            navButtons.forEach(btn => btn.classList.remove('text-indigo-800', 'font-bold'));
+            navButtons.forEach(btn => btn.classList.add('text-gray-600'));
+
+            // Show the requested view
+            switch (viewName) {
+                case 'matches':
+                    D.matchesView.classList.remove('hidden');
+                    D.navMatches.classList.add('text-indigo-800', 'font-bold');
+                    D.navMatches.classList.remove('text-gray-600');
+                    // Start listening to posts
+                    listenToPosts();
+                    break;
+                case 'post':
+                    D.postView.classList.remove('hidden');
+                    D.navPost.classList.add('text-indigo-800', 'font-bold');
+                    D.navPost.classList.remove('text-gray-600');
+                    // Stop listening to posts if active
+                    if (postsUnsubscribe) postsUnsubscribe();
+                    break;
+                case 'profile':
+                    D.profileView.classList.remove('hidden');
+                    D.navProfile.classList.add('text-indigo-800', 'font-bold');
+                    D.navProfile.classList.remove('text-gray-600');
+                    renderProfile(currentUser.uid); // Render current user's profile
+                    // Stop listening to posts if active
+                    if (postsUnsubscribe) postsUnsubscribe();
+                    break;
+                case 'chat':
+                    // Chat is usually triggered from matches view, listener setup in openChat
+                    D.chatView.classList.remove('hidden');
+                    // Stop listening to posts if active
+                    if (postsUnsubscribe) postsUnsubscribe();
+                    break;
+                default:
+                    renderView('matches'); // Default to matches
+            }
+
+            // Clear chat listener if switching away from chat
+            if (viewName !== 'chat' && chatUnsubscribe) {
+                chatUnsubscribe();
+                chatUnsubscribe = null;
+                currentChatId = null;
+            }
+        };
+
+        // --- Firebase Initialization ---
+
+        const getFirebaseConfigAndInit = () => {
+            // Replace this placeholder with your actual Firebase config
+            config = {
+                apiKey: "YOUR_API_KEY",
+                authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+                projectId: "YOUR_PROJECT_ID",
+                storageBucket: "YOUR_PROJECT_ID.appspot.com",
+                messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
+                appId: "YOUR_APP_ID"
+            };
+            initFirebase();
+        };
+
+        const initFirebase = () => {
+            if (firebase.apps.length === 0) {
+                firebase.initializeApp(config);
+            }
+            auth = firebase.auth();
+            db = firebase.firestore();
+            storage = firebase.storage();
+            setupAuthStateListener();
+        };
+
+        // --- Authentication Logic ---
+
+        const setupAuthStateListener = () => {
+            auth.onAuthStateChanged(user => {
+                currentUser = user;
+                if (user) {
+                    D.authView.classList.add('hidden');
+                    D.appViews.classList.remove('hidden');
+                    D.headerContainer.classList.remove('hidden');
+                    // Check and create user profile document if it doesn't exist
+                    ensureUserProfile(user);
+                    renderView('matches'); // Default view after login
+                } else {
+                    D.authView.classList.remove('hidden');
+                    D.appViews.classList.add('hidden');
+                    D.headerContainer.classList.add('hidden');
+                    // Clear posts/chat listeners on logout
+                    if (postsUnsubscribe) postsUnsubscribe();
+                    if (chatUnsubscribe) chatUnsubscribe();
+                }
+                hideLoader();
+            });
+        };
+
+        const showAuthScreen = (isLoginMode) => {
+            isLogin = isLoginMode;
+            D.authTitle.textContent = isLogin ? 'Sign In' : 'Sign Up';
+            D.authButton.textContent = isLogin ? 'Sign In' : 'Sign Up';
+            D.toggleAuth.textContent = isLogin ? 'Need an account? Sign Up' : 'Have an account? Sign In';
+            D.authError.classList.add('hidden');
+        };
+
+        const handleAuthAction = async () => {
+            showLoader();
+            const email = D.authEmail.value;
+            const password = D.authPassword.value;
+            D.authError.classList.add('hidden');
+
+            try {
+                if (isLogin) {
+                    await auth.signInWithEmailAndPassword(email, password);
+                } else {
+                    await auth.createUserWithEmailAndPassword(email, password);
+                }
+            } catch (error) {
+                D.authError.textContent = error.message;
+                D.authError.classList.remove('hidden');
+            } finally {
+                hideLoader();
+            }
+        };
+
+        const handleAnonSignIn = async () => {
+            showLoader();
+            try {
+                await auth.signInAnonymously();
+            } catch (error) {
+                alert('Anonymous sign-in failed: ' + error.message);
+            } finally {
+                hideLoader();
+            }
+        };
+
+        const handleSignOut = async () => {
+            showLoader();
+            try {
+                await auth.signOut();
+            } catch (error) {
+                alert('Sign out failed: ' + error.message);
+            } finally {
+                hideLoader();
+            }
+        };
+
+        // --- User Profile Logic ---
+
+        const ensureUserProfile = async (user) => {
+            const userRef = db.collection('users').doc(user.uid);
+            const doc = await userRef.get();
+            if (!doc.exists) {
+                await userRef.set({
+                    uid: user.uid,
+                    name: user.isAnonymous ? 'Anonymous User' : (user.email ? user.email.split('@')[0] : 'New User'),
+                    bloodType: '', // Initial blood type
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            }
+        };
+
+        const renderProfile = async (uid) => {
+            showLoader();
+            try {
+                const userDoc = await db.collection('users').doc(uid).get();
+                if (userDoc.exists) {
+                    const data = userDoc.data();
+                    D.profileUID.textContent = data.uid;
+                    D.profileNameInput.value = data.name || '';
+                    D.profileBloodTypeInput.value = data.bloodType || '';
+                    toggleProfileEdit(false); // Ensure fields are disabled initially
+                }
+            } catch (error) {
+                console.error("Error fetching profile:", error);
+                alert('Failed to load profile.');
+            } finally {
+                hideLoader();
+            }
+        };
+
+        const toggleProfileEdit = (isEditing) => {
+            const fields = document.querySelectorAll('.profile-input-field');
+            fields.forEach(field => field.disabled = !isEditing);
+
+            D.editProfileButton.classList.toggle('hidden', isEditing);
+            D.saveProfileButton.classList.toggle('hidden', !isEditing);
+            D.cancelEditButton.classList.toggle('hidden', !isEditing);
+        };
+
+        const saveProfile = async () => {
+            showLoader();
+            try {
+                const uid = currentUser.uid;
+                const newName = D.profileNameInput.value.trim();
+                const newBloodType = D.profileBloodTypeInput.value;
+
+                if (!newName) {
+                    alert('Name cannot be empty.');
+                    hideLoader();
+                    return;
+                }
+
+                await db.collection('users').doc(uid).update({
+                    name: newName,
+                    bloodType: newBloodType
+                });
+
+                alert('Profile updated successfully!');
+                toggleProfileEdit(false);
+            } catch (error) {
+                console.error("Error saving profile:", error);
+                alert('Failed to save profile: ' + error.message);
+            } finally {
+                hideLoader();
+            }
+        };
+
+        // --- Post/Match Logic ---
+
+        const listenToPosts = () => {
+            if (postsUnsubscribe) postsUnsubscribe(); // Stop previous listener
+
+            postsUnsubscribe = db.collection('posts')
+                .orderBy('timestamp', 'desc')
+                .limit(50)
+                .onSnapshot(snapshot => {
+                    const posts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    renderPosts(posts);
+                }, (error) => {
+                    console.error("Error listening to posts:", error);
+                    D.postList.innerHTML = '<p class="text-red-500 text-center">Failed to load posts.</p>';
+                });
+        };
+
+        const renderPosts = async (posts) => {
+            D.postList.innerHTML = '';
+            if (posts.length === 0) {
+                D.noPostsMessage.textContent = 'No posts found. Be the first to post!';
+                D.postList.appendChild(D.noPostsMessage);
+                return;
+            }
+            D.noPostsMessage.classList.add('hidden'); // Hide the loading message
+
+            const postElements = await Promise.all(posts.map(async (post) => {
+                const userDoc = await db.collection('users').doc(post.uid).get();
+                const userData = userDoc.exists ? userDoc.data() : { name: 'Unknown User', bloodType: '' };
+                const timeStr = post.timestamp ? new Date(post.timestamp.toDate()).toLocaleString() : 'Just now';
+
+                let imageHtml = '';
+                if (post.imageUrl) {
+                    imageHtml = `<a href="${post.imageUrl}" target="_blank" class="block mt-4"><img src="${post.imageUrl}" alt="Post Image" class="w-full max-h-60 object-cover rounded-lg"></a>`;
+                }
+
+                const postTypeClass = post.type === 'Request' ? 'bg-red-100 border-red-400' : 'bg-green-100 border-green-400';
+                const buttonText = post.type === 'Request' ? 'I Can Help' : 'I Need Help';
+                const isOwnPost = post.uid === currentUser.uid;
+
+                return `
+                    <div class="card border-l-4 ${postTypeClass}">
+                        <div class="flex justify-between items-start">
+                            <h3 class="text-xl font-bold text-gray-800">${post.title}</h3>
+                            <span class="text-sm font-semibold px-3 py-1 rounded-full ${post.type === 'Request' ? 'bg-red-500 text-white' : 'bg-green-500 text-white'}">${post.type}</span>
+                        </div>
+                        <p class="text-gray-600 mt-2">${post.details}</p>
+                        ${imageHtml}
+                        <div class="mt-4 pt-4 border-t border-gray-200 text-sm text-gray-500">
+                            Posted by: <span class="font-medium text-gray-700">${userData.name}</span>
+                            ${userData.bloodType ? `<span class="ml-2 font-bold text-lg text-indigo-600">${userData.bloodType}</span>` : ''}
+                            <span class="ml-4">on ${timeStr}</span>
+                        </div>
+                        ${!isOwnPost ? `
+                        <div class="mt-4">
+                            <button data-uid="${post.uid}" data-name="${userData.name}" class="chat-button bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition">
+                                ${buttonText} / Start Chat
+                            </button>
+                        </div>
+                        ` : '<p class="text-sm text-gray-500 mt-4">This is your post.</p>'}
+                    </div>
+                `;
+            }));
+
+            D.postList.innerHTML = postElements.join('');
+
+            // Add event listeners for chat buttons
+            document.querySelectorAll('.chat-button').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    const targetUid = e.currentTarget.getAttribute('data-uid');
+                    const targetName = e.currentTarget.getAttribute('data-name');
+                    openChat(targetUid, targetName);
+                });
+            });
+        };
+
+        const handleSubmitPost = async (e) => {
+            e.preventDefault();
+            showLoader();
+
+            const type = D.postTypeSelect.value;
+            const title = $('post-title').value.trim();
+            const details = $('post-details').value.trim();
+            const imageFile = D.postImageInput.files[0];
+
+            if (!title || !details) {
+                alert('Title and details are required.');
+                hideLoader();
+                return;
+            }
+
+            try {
+                let imageUrl = null;
+                if (imageFile) {
+                    const storageRef = storage.ref();
+                    const imageRef = storageRef.child(`post_images/${currentUser.uid}/${Date.now()}_${imageFile.name}`);
+                    const snapshot = await imageRef.put(imageFile);
+                    imageUrl = await snapshot.ref.getDownloadURL();
+                }
+
+                await db.collection('posts').add({
+                    uid: currentUser.uid,
+                    type: type,
+                    title: title,
+                    details: details,
+                    imageUrl: imageUrl,
+                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                });
+
+                alert('Post submitted successfully!');
+                D.postForm.reset();
+                renderView('matches'); // Go back to the feed
+            } catch (error) {
+                console.error("Error submitting post:", error);
+                alert('Failed to submit post: ' + error.message);
+            } finally {
+                hideLoader();
+            }
+        };
+
+        // --- Chat Logic ---
+
+        const getChatRef = (uid1, uid2) => {
+            const sortedUids = [uid1, uid2].sort();
+            const chatId = sortedUids.join('_');
+            return { chatId, ref: db.collection('chats').doc(chatId).collection('messages') };
+        };
+
+        const openChat = (targetUid, targetName) => {
+            if (targetUid === currentUser.uid) {
+                alert("You cannot chat with yourself.");
+                return;
+            }
+
+            const { chatId, ref } = getChatRef(currentUser.uid, targetUid);
+            currentChatId = chatId;
+            D.chatHeader.textContent = `Chat with ${targetName}`;
+            renderView('chat');
+            listenToChat(ref);
+        };
+
+        const listenToChat = (chatMessagesRef) => {
+            if (chatUnsubscribe) chatUnsubscribe(); // Stop any existing listener
+
+            chatUnsubscribe = chatMessagesRef
+                .orderBy('timestamp', 'asc')
+                .onSnapshot(snapshot => {
+                    const messages = snapshot.docs.map(doc => doc.data());
+                    renderChatMessages(messages);
+                }, (error) => {
+                    console.error("Error listening to chat:", error);
+                });
+        };
+
+        const renderChatMessages = (messages) => {
+            D.chatMessages.innerHTML = '';
+            messages.forEach(msg => {
+                const isSender = msg.senderId === currentUser.uid;
+                const alignment = isSender ? 'justify-end' : 'justify-start';
+                const bubbleColor = isSender ? 'bg-indigo-500 text-white' : 'bg-gray-200 text-gray-800';
+                const timeStr = msg.timestamp ? new Date(msg.timestamp.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+                const messageEl = document.createElement('div');
+                messageEl.className = `flex ${alignment}`;
+                messageEl.innerHTML = `
+                    <div class="max-w-xs lg:max-w-md ${bubbleColor} p-3 rounded-xl shadow">
+                        <p class="text-sm">${msg.text}</p>
+                        <span class="block text-xs mt-1 ${isSender ? 'text-indigo-200' : 'text-gray-500'} text-right">${timeStr}</span>
+                    </div>
+                `;
+                D.chatMessages.appendChild(messageEl);
+            });
+            // Scroll to bottom
+            D.chatMessages.scrollTop = D.chatMessages.scrollHeight;
+        };
+
+        const handleSendMessage = async () => {
+            const messageText = D.chatInput.value.trim();
+            if (!messageText || !currentChatId) return;
+
+            const targetUid = currentChatId.split('_').find(uid => uid !== currentUser.uid);
+            const { ref: chatMessagesRef } = getChatRef(currentUser.uid, targetUid);
+
+            try {
+                await chatMessagesRef.add({
+                    senderId: currentUser.uid,
+                    text: messageText,
+                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                D.chatInput.value = ''; // Clear input
+            } catch (error) {
+                console.error("Error sending message:", error);
+            }
+        };
+
+        // --- Event Listeners Setup ---
+
+        const setupEventListeners = () => {
+            // Navigation
+            D.navMatches.addEventListener('click', () => renderView('matches'));
+            D.navPost.addEventListener('click', () => renderView('post'));
+            D.navProfile.addEventListener('click', () => renderView('profile'));
+
+            // Post Form logic
+            D.postTypeSelect.addEventListener('change', (e) => {
+                const type = e.target.value;
+                // Only show image upload for 'Request'
+                D.formImageGroup.classList.toggle('hidden', type === 'Offer');
+            });
+
+            D.postForm.addEventListener('submit', handleSubmitPost);
+
+            // Chat actions
+            D.closeChatButton.addEventListener('click', () => {
+                if (chatUnsubscribe) chatUnsubscribe();
+                currentChatId = null;
+                renderView('matches');
+            });
+            D.sendChatButton.addEventListener('click', handleSendMessage);
+            D.chatInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') handleSendMessage();
+            });
+
+            // Profile Actions
+            D.editProfileButton.addEventListener('click', () => toggleProfileEdit(true));
+            D.cancelEditButton.addEventListener('click', () => renderProfile(currentUser.uid)); // Reload to cancel changes
+            D.saveProfileButton.addEventListener('click', saveProfile);
+
+            // Auth actions
+            D.toggleAuth.addEventListener('click', () => showAuthScreen(!isLogin));
+            D.authButton.addEventListener('click', handleAuthAction);
+            D.signInAnon.addEventListener('click', handleAnonSignIn);
+            D.signOutButton.addEventListener('click', handleSignOut);
+        };
+
+        // --- Initialization ---
+
+        window.onload = function() {
+            showLoader(); // Show loader immediately
+            setupEventListeners();
+            getFirebaseConfigAndInit();
+        }
+
+    </script>
+</body>
+</html>
